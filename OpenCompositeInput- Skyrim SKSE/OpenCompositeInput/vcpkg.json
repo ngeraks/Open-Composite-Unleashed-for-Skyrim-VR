@@ -3,10 +3,16 @@
   "version-semver": "1.0.0",
   "description": "SKSE VR plugin for OpenComposite - bridges keyboard input to Scaleform menus",
   "dependencies": [
-    "spdlog",
+    {
+      "name": "spdlog",
+      "features": [
+        "wchar"
+      ]
+    },
     "fmt",
     "rapidcsv",
     "directxtk",
     "directxmath"
-  ]
+  ],
+  "builtin-baseline": "5eb9bc3040f23f440e4824c8409d5d1ed285ea48"
 }

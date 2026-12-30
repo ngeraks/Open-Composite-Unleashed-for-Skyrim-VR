@@ -2,6 +2,7 @@
 #include <RE/R/Renderer.h>
 #include <REL/Module.h>
 #include <SKSE/Version.h>
+#include <REX/W32/Bridge.h>
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -121,12 +122,12 @@ extern "C" __declspec(dllexport) bool __cdecl OCU_AcquireMenuTargets(ocu_menu::T
         const auto menuBackground = ReadTarget(renderer, RE::RENDER_TARGET::kMENUBG);
         ocu_menu::Targets candidate;
         candidate.context = context;
-        candidate.sources[0] = projected.texture;
-        candidate.sources[1] = projected.textureCopy;
-        candidate.sources[2] = hud.texture;
-        candidate.sources[3] = hud.textureCopy;
-        candidate.destinations[0] = menuBackground.texture;
-        candidate.destinations[1] = menuBackground.textureCopy;
+        candidate.sources[0] = REX::W32::AsReal(projected.texture);
+        candidate.sources[1] = REX::W32::AsReal(projected.textureCopy);
+        candidate.sources[2] = REX::W32::AsReal(hud.texture);
+        candidate.sources[3] = REX::W32::AsReal(hud.textureCopy);
+        candidate.destinations[0] = REX::W32::AsReal(menuBackground.texture);
+        candidate.destinations[1] = REX::W32::AsReal(menuBackground.textureCopy);
         // v1 intentionally publishes only the documented paused-menu target.
         // Main/loading and world-space UI destinations keep the native path.
         // The caller runs on Skyrim's render thread, so renderer recreation

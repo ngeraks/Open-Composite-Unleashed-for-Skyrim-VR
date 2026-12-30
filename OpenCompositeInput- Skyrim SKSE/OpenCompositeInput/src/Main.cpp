@@ -1,4 +1,6 @@
-﻿// CommonLibVR headers MUST come before Windows.h (REX/W32/BASE.h enforces this)
+﻿#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+// CommonLibVR headers MUST come before Windows.h (REX/W32/BASE.h enforces this)
 #include <RE/B/BSInputDeviceManager.h>
 #include <RE/B/BSInputEventQueue.h>
 #include <RE/B/BSOpenVR.h>
@@ -72,6 +74,8 @@ namespace RE { class GASGlobalContext; } // Forward decl needed by GFxMovieRoot.
 #include <RE/U/UIMessageQueue.h>    // console show/hide via UI queue
 #include <RE/U/UserEvents.h>        // Native PrevPage / NextPage actions
 #include <SKSE/SKSE.h>
+#include <REX/W32/Bridge.h>
+
 #include <algorithm> // laser cursor pump: std::clamp
 #include <array>
 #include <chrono> // gesture concentration-spell burst pacing
@@ -588,34 +592,40 @@ namespace
 
 		auto& runtimeData = renderer->GetRuntimeData();
 		auto& mvRT = runtimeData.renderTargets[RE::RENDER_TARGET::kMOTION_VECTOR];
-		auto* d3dDevice = reinterpret_cast<ID3D11Device*>(runtimeData.forwarder);
+		auto* mvTexture  = REX::W32::AsReal(mvRT.texture);
+		auto* mvSRV      = mvRT.SRV   ? REX::W32::AsReal(mvRT.SRV)   : nullptr;
+		auto* mvUAV      = mvRT.UAV   ? REX::W32::AsReal(mvRT.UAV)   : nullptr;
+		auto* d3dDevice  = reinterpret_cast<ID3D11Device*>(runtimeData.forwarder);
 		auto* d3dContext = reinterpret_cast<ID3D11DeviceContext*>(runtimeData.context);
-		if (!mvRT.texture || !d3dDevice || !d3dContext)
+		if (!mvTexture || !d3dDevice || !d3dContext)
 			return BridgeResourceCapture::Unavailable;
-
+	
 		auto& depthData = renderer->GetDepthStencilData();
 		auto& mainDepth = depthData.depthStencils[RE::RENDER_TARGET_DEPTHSTENCIL::kMAIN];
+		auto* depthTexture = mainDepth.texture ? REX::W32::AsReal(mainDepth.texture) : nullptr;
+		auto* depthSRV     = depthTexture     ? REX::W32::AsReal(mainDepth.depthSRV) : nullptr;
+	
 		{
 			std::lock_guard<std::mutex> lock(g_bridgeResourceMutex);
 			// This runs on the renderer's game thread. Retained published references
 			// prevent address reuse, and a D3D11 resource's descriptor is immutable.
 			// Compare identities before any AddRef/GetDesc work so frequent probes
 			// are just pointer reads while CSX keeps the same render targets.
-			if (g_pBridge && g_pBridge->status == 1 &&
-			    g_bridgeResources.mvTexture == mvRT.texture &&
-			    g_bridgeResources.mvSRV == mvRT.SRV &&
-			    g_bridgeResources.mvUAV == mvRT.UAV &&
-			    g_bridgeResources.depthTexture == mainDepth.texture &&
-			    g_bridgeResources.depthSRV == (mainDepth.texture ? mainDepth.depthSRV : nullptr) &&
-			    g_bridgeResources.d3dDevice == d3dDevice &&
-			    g_bridgeResources.d3dContext == d3dContext)
+	        if (g_pBridge && g_pBridge->status == 1 &&
+                    g_bridgeResources.mvTexture    == mvTexture &&
+                    g_bridgeResources.mvSRV        == mvSRV &&
+                    g_bridgeResources.mvUAV        == mvUAV &&
+                    g_bridgeResources.depthTexture == depthTexture &&
+                    g_bridgeResources.depthSRV     == depthSRV &&
+                    g_bridgeResources.d3dDevice    == d3dDevice &&
+                    g_bridgeResources.d3dContext   == d3dContext)
 				return BridgeResourceCapture::Unchanged;
 		}
 
 		BridgeResourceRefs resources;
-		resources.mvTexture = RetainBridgeResource(mvRT.texture);
-		resources.mvSRV = RetainBridgeResource(mvRT.SRV);
-		resources.mvUAV = RetainBridgeResource(mvRT.UAV);
+		resources.mvTexture = RetainBridgeResource(mvTexture);
+		resources.mvSRV = RetainBridgeResource(mvSRV);
+		resources.mvUAV = RetainBridgeResource(mvUAV);
 		resources.d3dDevice = RetainBridgeResource(d3dDevice);
 		resources.d3dContext = RetainBridgeResource(d3dContext);
 
@@ -625,8 +635,8 @@ namespace
 		resources.mvHeight = mvDesc.Height;
 
 		if (mainDepth.texture) {
-			resources.depthTexture = RetainBridgeResource(mainDepth.texture);
-			resources.depthSRV = RetainBridgeResource(mainDepth.depthSRV);
+			resources.depthTexture = RetainBridgeResource(depthTexture);
+			resources.depthSRV = RetainBridgeResource(depthSRV);
 
 			D3D11_TEXTURE2D_DESC depthDesc{};
 			resources.depthTexture->GetDesc(&depthDesc);
@@ -2224,7 +2234,10 @@ namespace
 	// Only our semantic laser click sets this; native controller confirmations
 	// continue through the game's callback without any recovery being armed.
 	thread_local bool g_laserMessageBoxDispatch = false;
-	using ConfirmAndNameRun = void (*)(RE::ConfirmAndNameCallback*, RE::IMessageBoxCallback::Message);
+	// CommonLibSSE-NG 22.2.0: IMessageBoxCallback::Message (enum, 4 bytes) was
+	// replaced by a plain std::uint8_t button index. kUnk0/kUnk1/kUnk2 were 0/1/2
+	// and keep the same numeric meaning.
+	using ConfirmAndNameRun = void (*)(RE::ConfirmAndNameCallback*, std::uint8_t);
 	ConfirmAndNameRun g_originalConfirmAndNameRun = nullptr;
 	thread_local RE::FxDelegateHandler::CallbackFn* g_observedRaceKeyboardCallback = nullptr;
 	thread_local bool g_raceNativeKeyboardRequested = false;
@@ -2237,11 +2250,11 @@ namespace
 			callback(args);
 	}
 
-	void HookedConfirmAndName(RE::ConfirmAndNameCallback* self, RE::IMessageBoxCallback::Message message)
+	void HookedConfirmAndName(RE::ConfirmAndNameCallback* self, std::uint8_t message)
 	{
 		auto* ui = RE::UI::GetSingleton();
 		auto menu = ui ? ui->GetMenu("RaceSex Menu") : nullptr;
-		if (!g_laserMessageBoxDispatch || message != RE::IMessageBoxCallback::Message::kUnk0 ||
+		if (!g_laserMessageBoxDispatch || message != 0u ||
 		    !menu || menu.get() != self->menu || !menu->uiMovie || !menu->fxDelegate) {
 			g_originalConfirmAndNameRun(self, message);
 			return;

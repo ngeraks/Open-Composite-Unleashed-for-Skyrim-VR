@@ -27,6 +27,8 @@ scripts/
 *.suo
 *.user
 *.sln.docstates
+*.sln
+*.ps1
 
 # CMake
 CMakeFiles/
